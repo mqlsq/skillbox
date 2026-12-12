@@ -1,0 +1,275 @@
+#!/usr/bin/env bash
+#
+# skillbox — list, install and uninstall the skills in this repository.
+#
+# Installs are symlinks by default so that `git pull` updates every host at
+# once. Existing directories are moved aside, never overwritten.
+#
+set -euo pipefail
+
+ROOT="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
+SKILLS_DIR="${SKILLBOX_SKILLS_DIR:-$ROOT/skills}"
+KNOWN_HOSTS="claude codex pi workbuddy"
+
+usage() {
+  cat <<'EOF'
+Usage: skillbox <command> [options]
+
+Commands:
+  list                          List available skills
+  install <name>... [options]   Link or copy skills into a host directory
+  uninstall <name>... [options] Remove skills installed by skillbox
+
+Install options:
+  --host <a,b,...>   claude | codex | pi | workbuddy | all   (default: claude)
+  --all              Install every skill in skills/
+  --copy             Copy instead of symlink
+  --dry-run, -n      Show what would happen, change nothing
+
+Environment overrides:
+  SKILLBOX_SKILLS_DIR     where skills live        (default: <repo>/skills)
+  SKILLBOX_CLAUDE_DIR     default: ~/.claude/skills
+  SKILLBOX_CODEX_DIR      default: ~/.codex/skills
+  SKILLBOX_PI_DIR         default: ~/.pi/skills
+  SKILLBOX_WORKBUDDY_DIR  default: ~/.workbuddy/skills
+
+Examples:
+  skillbox list
+  skillbox install my-skill --host claude,codex
+  skillbox install --all --dry-run
+EOF
+}
+
+die() { printf 'skillbox: %s\n' "$*" >&2; exit 1; }
+info() { printf '%s\n' "$*"; }
+
+host_dir() {
+  case "$1" in
+    claude)    printf '%s\n' "${SKILLBOX_CLAUDE_DIR:-$HOME/.claude/skills}" ;;
+    codex)     printf '%s\n' "${SKILLBOX_CODEX_DIR:-$HOME/.codex/skills}" ;;
+    pi)        printf '%s\n' "${SKILLBOX_PI_DIR:-$HOME/.pi/skills}" ;;
+    workbuddy) printf '%s\n' "${SKILLBOX_WORKBUDDY_DIR:-$HOME/.workbuddy/skills}" ;;
+    *) return 1 ;;
+  esac
+}
+
+# Read a scalar field from the YAML frontmatter of SKILL.md.
+fm_field() {
+  awk -v key="$2" '
+    BEGIN { fm = 0 }
+    /^---[[:space:]]*$/ { fm++; next }
+    fm == 1 && index($0, key ":") == 1 {
+      line = $0
+      sub("^[^:]*:[[:space:]]*", "", line)
+      print line
+      exit
+    }
+  ' "$1"
+}
+
+list_skills() {
+  local d
+  for d in "$SKILLS_DIR"/*/; do
+    [ -d "$d" ] || continue
+    [ -f "${d}SKILL.md" ] || continue
+    basename "$d"
+  done
+}
+
+count_skills() {
+  local n=0 d
+  for d in "$SKILLS_DIR"/*/; do
+    [ -f "${d}SKILL.md" ] && n=$((n + 1))
+  done
+  printf '%s\n' "$n"
+}
+
+cmd_list() {
+  if [ "$(count_skills)" -eq 0 ]; then
+    info "No skills yet."
+    info "Add one under $SKILLS_DIR/<name>/SKILL.md — see docs/adding-a-skill.md."
+    return 0
+  fi
+
+  printf '%-28s %-8s %-18s %s\n' "SKILL" "VERSION" "HOSTS" "DESCRIPTION"
+  printf '%-28s %-8s %-18s %s\n' "-----" "-------" "-----" "-----------"
+  local name file version hosts desc
+  while IFS= read -r name; do
+    [ -n "$name" ] || continue
+    file="$SKILLS_DIR/$name/SKILL.md"
+    version="$(fm_field "$file" version)"
+    hosts="$(fm_field "$file" hosts)"
+    desc="$(fm_field "$file" description)"
+    printf '%-28s %-8s %-18s %s\n' \
+      "$name" "${version:-—}" "${hosts:-all}" "${desc:-—}"
+  done <<EOF
+$(list_skills)
+EOF
+}
+
+resolve_hosts() {
+  local spec="$1" h out=""
+  if [ "$spec" = "all" ]; then
+    printf '%s\n' "$KNOWN_HOSTS"
+    return 0
+  fi
+  local IFS=','
+  for h in $spec; do
+    host_dir "$h" >/dev/null 2>&1 || die "unknown host: $h (use: $KNOWN_HOSTS, or all)"
+    out="$out $h"
+  done
+  unset IFS
+  printf '%s\n' $out
+}
+
+cmd_install() {
+  local hosts="claude" copy=0 dry=0 all=0
+  local names=()
+
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --host)   [ $# -ge 2 ] || die "--host needs a value"; hosts="$2"; shift 2 ;;
+      --host=*) hosts="${1#*=}"; shift ;;
+      --copy)   copy=1; shift ;;
+      --dry-run|-n) dry=1; shift ;;
+      --all)    all=1; shift ;;
+      -h|--help) usage; exit 0 ;;
+      -*)       die "unknown option: $1" ;;
+      *)        names+=("$1"); shift ;;
+    esac
+  done
+
+  if [ "$all" -eq 1 ]; then
+    names=()
+    local n
+    while IFS= read -r n; do
+      [ -n "$n" ] && names+=("$n")
+    done <<EOF
+$(list_skills)
+EOF
+  fi
+
+  if [ "${#names[@]}" -eq 0 ]; then
+    info "Nothing to install — skills/ is empty."
+    info "Add a skill under $SKILLS_DIR/<name>/SKILL.md first."
+    return 0
+  fi
+
+  local host_list name src h hd dest current stamp installed=0 skipped=0
+  host_list="$(resolve_hosts "$hosts")"
+
+  for name in "${names[@]}"; do
+    src="$SKILLS_DIR/$name"
+    [ -f "$src/SKILL.md" ] || die "unknown skill: $name"
+
+    for h in $host_list; do
+      hd="$(host_dir "$h")"
+      dest="$hd/$name"
+
+      if [ -L "$dest" ]; then
+        current="$(readlink "$dest" || true)"
+        if [ "$current" = "$src" ]; then
+          info "= $h/$name (already linked)"
+          skipped=$((skipped + 1))
+          continue
+        fi
+      fi
+
+      if [ "$dry" -eq 1 ]; then
+        if [ -e "$dest" ] || [ -L "$dest" ]; then
+          info "would replace $dest"
+        else
+          info "would install $name -> $dest"
+        fi
+        continue
+      fi
+
+      mkdir -p "$hd"
+
+      if [ -e "$dest" ] || [ -L "$dest" ]; then
+        stamp="$(date +%Y%m%d%H%M%S)"
+        mv "$dest" "$dest.bak.$stamp"
+        info "  backed up existing $dest -> $(basename "$dest").bak.$stamp"
+      fi
+
+      if [ "$copy" -eq 1 ]; then
+        cp -R "$src" "$dest"
+        info "+ $h/$name (copied)"
+      else
+        ln -s "$src" "$dest"
+        info "+ $h/$name (linked)"
+      fi
+      installed=$((installed + 1))
+    done
+  done
+
+  if [ "$dry" -eq 1 ]; then
+    info "dry run: nothing was changed."
+  else
+    info "done: $installed installed, $skipped already up to date."
+  fi
+}
+
+cmd_uninstall() {
+  local hosts="claude" dry=0
+  local names=()
+
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --host)   [ $# -ge 2 ] || die "--host needs a value"; hosts="$2"; shift 2 ;;
+      --host=*) hosts="${1#*=}"; shift ;;
+      --dry-run|-n) dry=1; shift ;;
+      -h|--help) usage; exit 0 ;;
+      -*)       die "unknown option: $1" ;;
+      *)        names+=("$1"); shift ;;
+    esac
+  done
+
+  [ "${#names[@]}" -gt 0 ] || die "uninstall needs at least one skill name"
+
+  local host_list name h hd dest current removed=0
+  host_list="$(resolve_hosts "$hosts")"
+
+  for name in "${names[@]}"; do
+    for h in $host_list; do
+      hd="$(host_dir "$h")"
+      dest="$hd/$name"
+      [ -e "$dest" ] || [ -L "$dest" ] || continue
+
+      if [ -L "$dest" ]; then
+        current="$(readlink "$dest" || true)"
+        case "$current" in
+          "$SKILLS_DIR"/*) ;;
+          *) info "! $dest is a symlink outside this repo, leaving it"; continue ;;
+        esac
+      else
+        info "! $dest is not a symlink, leaving it"
+        continue
+      fi
+
+      if [ "$dry" -eq 1 ]; then
+        info "would remove $dest"
+      else
+        rm "$dest"
+        info "- $h/$name"
+        removed=$((removed + 1))
+      fi
+    done
+  done
+
+  [ "$dry" -eq 1 ] && info "dry run: nothing was changed." || info "removed: $removed"
+}
+
+main() {
+  [ $# -gt 0 ] || { usage; exit 2; }
+  local cmd="$1"; shift
+  case "$cmd" in
+    list)      cmd_list "$@" ;;
+    install)   cmd_install "$@" ;;
+    uninstall) cmd_uninstall "$@" ;;
+    -h|--help|help) usage ;;
+    *)         usage; die "unknown command: $cmd" ;;
+  esac
+}
+
+main "$@"

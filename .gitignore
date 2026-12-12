@@ -1,0 +1,20 @@
+# Byte-compiled / cache
+__pycache__/
+*.py[cod]
+.pytest_cache/
+
+# Local installs and backups
+*.bak.*
+.venv/
+venv/
+
+# Editors
+.idea/
+.vscode/
+*.swp
+
+# macOS
+.DS_Store
+
+# Local-only deny list (employer / customer markers)
+.skillbox-deny.txt

@@ -1,0 +1,16 @@
+# NOTICE
+
+`skillbox` itself is MIT licensed (see [LICENSE](LICENSE)).
+
+Skills in this repository are written by the maintainer unless stated otherwise
+in the skill's own directory. If a skill is adapted from someone else's work, it
+carries:
+
+- the original license, kept in `skills/<name>/LICENSE`,
+- a `## Credits` section in its `SKILL.md` linking the upstream project and
+  commit,
+- an entry below.
+
+## Third-party skills
+
+_None yet._

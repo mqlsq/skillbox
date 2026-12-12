@@ -1,0 +1,55 @@
+name: Bug report
+description: A skill misbehaves, or the tooling does
+title: "[bug] "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Please search existing issues first. Do not paste credentials or real
+        personal paths — redact them.
+
+  - type: dropdown
+    id: area
+    attributes:
+      label: What is broken?
+      options:
+        - A skill
+        - bin/skillbox (install / list / uninstall)
+        - bin/validate.py
+        - CI
+    validations:
+      required: true
+
+  - type: input
+    id: host
+    attributes:
+      label: Host
+      description: claude / codex / pi / workbuddy, and the version if you know it
+    validations:
+      required: false
+
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened, and what did you expect?
+    validations:
+      required: true
+
+  - type: textarea
+    id: repro
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. skillbox install ...
+        2. ...
+    validations:
+      required: true
+
+  - type: textarea
+    id: output
+    attributes:
+      label: Relevant output
+      render: shell
+    validations:
+      required: false

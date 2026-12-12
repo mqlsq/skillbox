@@ -1,0 +1,92 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Shell syntax
+        run: bash -n bin/skillbox
+
+      - name: Validate repository skills
+        run: python bin/validate.py --strict
+
+      - name: README index is up to date
+        run: python bin/validate.py --check-index
+
+      - name: Validator accepts a well-formed skill
+        run: |
+          mkdir -p /tmp/skills/good
+          printf '%s\n' \
+            '---' \
+            'name: good' \
+            'description: A well-formed demonstration skill used by CI to exercise the validator.' \
+            'version: 0.1.0' \
+            'hosts: claude, codex' \
+            '---' \
+            '' \
+            '# Good' > /tmp/skills/good/SKILL.md
+          python bin/validate.py --skills-dir /tmp/skills --strict
+
+      - name: Validator rejects a broken skill
+        run: |
+          mkdir -p /tmp/bad-skills/wrong-name
+          printf '%s\n' \
+            '---' \
+            'name: something-else' \
+            'description: too short' \
+            '---' > /tmp/bad-skills/wrong-name/SKILL.md
+          if python bin/validate.py --skills-dir /tmp/bad-skills --strict; then
+            echo "::error::validator accepted a skill with a mismatched name"
+            exit 1
+          fi
+
+      - name: Validator rejects an absolute personal path
+        run: |
+          mkdir -p /tmp/leaky-skills/leaky
+          printf '%s\n' \
+            '---' \
+            'name: leaky' \
+            'description: A skill that accidentally embeds an absolute personal path in its body.' \
+            '---' \
+            '' \
+            'Run /Users/someone/bin/tool first.' > /tmp/leaky-skills/leaky/SKILL.md
+          if python bin/validate.py --skills-dir /tmp/leaky-skills --strict; then
+            echo "::error::validator accepted an absolute personal path"
+            exit 1
+          fi
+
+      - name: Install and uninstall round trip
+        run: |
+          mkdir -p /tmp/rt-skills/demo /tmp/rt-home
+          printf '%s\n' \
+            '---' \
+            'name: demo' \
+            'description: A demonstration skill used by CI to exercise the installer round trip.' \
+            '---' > /tmp/rt-skills/demo/SKILL.md
+          export HOME=/tmp/rt-home
+          export SKILLBOX_SKILLS_DIR=/tmp/rt-skills
+          bash bin/skillbox list
+          bash bin/skillbox install demo --host claude
+          test -L /tmp/rt-home/.claude/skills/demo
+          bash bin/skillbox install demo --host claude
+          bash bin/skillbox uninstall demo --host claude
+          test ! -e /tmp/rt-home/.claude/skills/demo

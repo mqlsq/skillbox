@@ -1,0 +1,45 @@
+name: Skill proposal
+description: Suggest a skill, or a change to the format
+title: "[skill] "
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        This repository stays small on purpose. The strongest proposals start
+        from a task you repeat weekly and can describe in one sentence.
+
+  - type: textarea
+    id: problem
+    attributes:
+      label: What do you repeat?
+      placeholder: Every Monday I have to ... and it takes 20 minutes.
+    validations:
+      required: true
+
+  - type: textarea
+    id: shape
+    attributes:
+      label: What would the skill do?
+      description: The steps, in order. Where would it need a script?
+    validations:
+      required: true
+
+  - type: input
+    id: hosts
+    attributes:
+      label: Which hosts should it work on?
+      placeholder: claude, codex
+    validations:
+      required: false
+
+  - type: dropdown
+    id: contribution
+    attributes:
+      label: Would you like to implement it?
+      options:
+        - "Yes, I can open a PR"
+        - "Maybe, with guidance"
+        - "No, just suggesting"
+    validations:
+      required: false
