@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- CI: `actions/checkout` v4 → v7 and `actions/setup-python` v5 → v7, both on
+  Node 24. Clears the Node 20 deprecation warning GitHub started emitting.
+
 ## [0.1.0] - 2026-12-12
 
 Scaffold release. No skills yet — this is the frame they will hang on.
